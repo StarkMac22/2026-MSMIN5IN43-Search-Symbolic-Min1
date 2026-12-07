@@ -26,6 +26,8 @@
 | `src/benchmark.py` | Benchmarks comparatifs reproductibles (scénarios, métriques, CSV, tableaux Markdown) |
 | `src/plots.py` | Graphiques PNG des benchmarks (matplotlib) |
 | `src/demo.py` | Démo interactive (pygame) : les trois chemins sur la même carte, structure HPA\*, champ de flux, obstacles à la souris, agents |
+| `src/salles.py` | Générateur de cartes structurées « salles et portes », reproductible par seed |
+| `notebooks/analyse.ipynb` | Notebook d'analyse : les méthodes en images, qualité de HPA\* selon la longueur, benchmarks commentés, obstacles dynamiques, expérience sur cartes en salles |
 | `data/results/` | Résultats réels : CSV, PNG, `tableaux.md` (généré), `SYNTHESE.md` (interprétation) |
 
 `HPAStar` et `FlowField` offrent `add_obstacle(pos)`, `remove_obstacle(pos)` (modifient la grille puis mettent à jour la structure) et `update(pos)` (la grille a déjà été modifiée : utile quand plusieurs structures partagent la même grille). `update` renvoie ce qui a été recalculé et le temps mis.
@@ -103,6 +105,22 @@ Options : `--taille`, `--densite` (0 à 1), `--cluster`, `--seed`, `--agents`.
 
 Le panneau affiche pour chaque algorithme le coût, le temps de requête, les nœuds développés, le prétraitement et le verdict du vérificateur, ainsi que le coût de la dernière mise à jour incrémentale. Pour la démo, le départ, l'arrivée et leurs voisins immédiats sont libérés afin qu'ils ne soient pas emmurés. Les agents ne gèrent pas les collisions entre eux : plusieurs agents peuvent occuper la même case.
 
+## Notebook d'analyse
+
+```bash
+python -m notebook notebooks/analyse.ipynb       # ou ouvrir le fichier dans VS Code
+python -m nbconvert --to notebook --execute --inplace notebooks/analyse.ipynb   # réexécution complète (~45 s)
+```
+
+Le notebook est livré déjà exécuté. Sous Windows, si le lanceur `jupyter` est bloqué par le contrôle des applications, la forme `python -m ...` ci-dessus fonctionne.
+
+Contenu :
+1. les trois méthodes en images sur une carte 40×40 (chemin A\*, graphe abstrait HPA\*, champ de distances et flèches) ;
+2. qualité de HPA\* selon la longueur du chemin : 58 % de chemins optimaux, surcoût moyen 2,2 %, pire cas sur les trajets courts (1,4 sous 20 pas contre 1,06 au-delà de 100) ;
+3. benchmarks commentés : rentabilité selon le nombre d'agents, effet de la taille de carte et des clusters ;
+4. obstacles dynamiques : les 21 mises à jour du champ de flux plus lentes qu'une reconstruction sont toutes des ajouts d'obstacle qui invalident 2 863 à 6 491 cases ;
+5. **expérience nouvelle, cartes en salles** (`src/salles.py`) : à densité d'obstacles égale (20 %), HPA\* est environ 3,5 à 4 fois plus rapide qu'A\* par requête et rentable après quelques dizaines de requêtes quand les clusters sont alignés sur les murs (salles de 10, clusters de 10), contre environ 1,2× et plusieurs centaines de requêtes sur une carte aléatoire. Sans alignement (salles de 12), l'avantage disparaît presque. Le balayage des tailles de clusters confirme que c'est l'alignement qui compte, à condition que les clusters restent petits.
+
 ## Utilisation
 
 ```python
@@ -153,7 +171,7 @@ Environnement activé (voir Installation) :
 python -m pytest -v
 ```
 
-Cas couverts : génération reproductible, carte sans obstacle, détour, destination inaccessible, départ/arrivée invalide, départ = arrivée, obstacle ajouté dynamiquement, chemins invalides (obstacle, hors carte, diagonale, saut, coût faux) et optimalité de A* comparée à un BFS sur 50 cartes aléatoires ; pour HPA* : découpage en clusters, cartes non divisibles, entrées courtes/longues, frontières bloquées, départ/arrivée sur une frontière, détour hors du cluster, destination inaccessible, et comparaison à A* sur 60 cas (complétude, validité, ratio ≥ 1) ; pour les champs de flux : carte avec et sans obstacles, champ de distances, destination inaccessible ou invalide, départ invalide, départ = arrivée, plusieurs agents, absence de boucle, réutilisation du champ sans recalcul, et même coût qu'A* sur 113 comparaisons (30 cartes) ; pour les obstacles dynamiques (`test_dynamic_obstacles.py`) : obstacle sur un chemin, sur une frontière de clusters, à l'intérieur d'un cluster, suppression d'obstacle, blocage puis réouverture d'un passage, modification de la destination, 30 suites de 25 modifications sur cartes divisibles ou non (égalité stricte avec une reconstruction complète, validité, accessibilité identique à A*, coût exact pour le champ de flux, coût ≥ A* pour HPA*), absence de boucle ; pour les benchmarks (`test_benchmark.py`) : reproductibilité des instances et des métriques, destination commune, ratios sans division par zéro (coût nul, coût infini), seuil de rentabilité, requêtes inaccessibles, cohérence des métriques, validité des chemins, plan « un paramètre à la fois », agrégation des graines, génération des CSV et de tous les fichiers ; pour la démo (`test_demo.py`, sans fenêtre) : chemins vérifiés, ajout/retrait d'obstacles identique à une reconstruction complète, départ et arrivée protégés, déplacement de l'arrivée, agents qui arrivent tous, rendu de toutes les vues. Aucun test ne repose sur un seuil de temps.
+Cas couverts : génération reproductible, carte sans obstacle, détour, destination inaccessible, départ/arrivée invalide, départ = arrivée, obstacle ajouté dynamiquement, chemins invalides (obstacle, hors carte, diagonale, saut, coût faux) et optimalité de A* comparée à un BFS sur 50 cartes aléatoires ; pour HPA* : découpage en clusters, cartes non divisibles, entrées courtes/longues, frontières bloquées, départ/arrivée sur une frontière, détour hors du cluster, destination inaccessible, et comparaison à A* sur 60 cas (complétude, validité, ratio ≥ 1) ; pour les champs de flux : carte avec et sans obstacles, champ de distances, destination inaccessible ou invalide, départ invalide, départ = arrivée, plusieurs agents, absence de boucle, réutilisation du champ sans recalcul, et même coût qu'A* sur 113 comparaisons (30 cartes) ; pour les obstacles dynamiques (`test_dynamic_obstacles.py`) : obstacle sur un chemin, sur une frontière de clusters, à l'intérieur d'un cluster, suppression d'obstacle, blocage puis réouverture d'un passage, modification de la destination, 30 suites de 25 modifications sur cartes divisibles ou non (égalité stricte avec une reconstruction complète, validité, accessibilité identique à A*, coût exact pour le champ de flux, coût ≥ A* pour HPA*), absence de boucle ; pour les benchmarks (`test_benchmark.py`) : reproductibilité des instances et des métriques, destination commune, ratios sans division par zéro (coût nul, coût infini), seuil de rentabilité, requêtes inaccessibles, cohérence des métriques, validité des chemins, plan « un paramètre à la fois », agrégation des graines, génération des CSV et de tous les fichiers ; pour la démo (`test_demo.py`, sans fenêtre) : chemins vérifiés, ajout/retrait d'obstacles identique à une reconstruction complète, départ et arrivée protégés, déplacement de l'arrivée, agents qui arrivent tous, rendu de toutes les vues ; pour les cartes en salles (`test_salles.py`) : reproductibilité, murs et portes, salles toutes reliées, dernière salle incomplète, densité, HPA\* aligné limité aux portes, paramètres invalides. Aucun test ne repose sur un seuil de temps.
 
 ## Résultats et évaluation
 
