@@ -4,14 +4,15 @@
 
 | Membre | Contribution principale |
 |---|---|
-| @StarkMac22 | À compléter |
-| @Will-emma | À compléter |
+| @StarkMac22 | Algorithmes et mesures : grille, A\*, vérificateur, HPA\*, champ de flux, mises à jour incrémentales, benchmarks et leur synthèse, tests associés |
+| @Will-emma | Démonstration et analyse : démo interactive pygame, notebook d'analyse, expérience sur cartes en salles, documentation, slides et préparation de la soutenance |
 
 ## Sujet
 
 - **Identifiant du catalogue :** A2
 - **Problématique :** sur une grande carte où de nombreux agents se déplacent, un A* global devient coûteux. On compare A* (baseline optimale), HPA* et les champs de flux, et on mesure le compromis longueur de chemin / temps de calcul.
-- **MVP :** à compléter
+- **MVP :** sur une carte en grille générée de façon reproductible, calculer des chemins avec A\*, HPA\* à deux niveaux et un champ de flux partagé ; contrôler chaque chemin avec un vérificateur indépendant ; mesurer le temps (préparation et requête), les nœuds développés et la qualité des chemins par rapport à A\*.
+- **Au-delà du MVP :** mise à jour incrémentale après ajout ou retrait d'obstacles, benchmarks sur plusieurs tailles, densités et tailles de clusters, démo interactive, notebook d'analyse, et expérience sur des cartes structurées en salles.
 
 ## Architecture
 
@@ -171,6 +172,8 @@ Environnement activé (voir Installation) :
 python -m pytest -v
 ```
 
+Résultat : **275 tests passent** (environ 16 s), dont 255 pour les algorithmes et les benchmarks, 11 pour la démo et 9 pour les cartes en salles.
+
 Cas couverts : génération reproductible, carte sans obstacle, détour, destination inaccessible, départ/arrivée invalide, départ = arrivée, obstacle ajouté dynamiquement, chemins invalides (obstacle, hors carte, diagonale, saut, coût faux) et optimalité de A* comparée à un BFS sur 50 cartes aléatoires ; pour HPA* : découpage en clusters, cartes non divisibles, entrées courtes/longues, frontières bloquées, départ/arrivée sur une frontière, détour hors du cluster, destination inaccessible, et comparaison à A* sur 60 cas (complétude, validité, ratio ≥ 1) ; pour les champs de flux : carte avec et sans obstacles, champ de distances, destination inaccessible ou invalide, départ invalide, départ = arrivée, plusieurs agents, absence de boucle, réutilisation du champ sans recalcul, et même coût qu'A* sur 113 comparaisons (30 cartes) ; pour les obstacles dynamiques (`test_dynamic_obstacles.py`) : obstacle sur un chemin, sur une frontière de clusters, à l'intérieur d'un cluster, suppression d'obstacle, blocage puis réouverture d'un passage, modification de la destination, 30 suites de 25 modifications sur cartes divisibles ou non (égalité stricte avec une reconstruction complète, validité, accessibilité identique à A*, coût exact pour le champ de flux, coût ≥ A* pour HPA*), absence de boucle ; pour les benchmarks (`test_benchmark.py`) : reproductibilité des instances et des métriques, destination commune, ratios sans division par zéro (coût nul, coût infini), seuil de rentabilité, requêtes inaccessibles, cohérence des métriques, validité des chemins, plan « un paramètre à la fois », agrégation des graines, génération des CSV et de tous les fichiers ; pour la démo (`test_demo.py`, sans fenêtre) : chemins vérifiés, ajout/retrait d'obstacles identique à une reconstruction complète, départ et arrivée protégés, déplacement de l'arrivée, agents qui arrivent tous, rendu de toutes les vues ; pour les cartes en salles (`test_salles.py`) : reproductibilité, murs et portes, salles toutes reliées, dernière salle incomplète, densité, HPA\* aligné limité aux portes, paramètres invalides. Aucun test ne repose sur un seuil de temps.
 
 ## Résultats et évaluation
@@ -214,6 +217,21 @@ Graphiques : [temps selon la taille](data/results/temps_vs_taille.png), [temps t
 | HPA* | Requêtes plus rapides sur grande carte ; mise à jour locale environ 80 fois plus rapide qu'une reconstruction | Prétraitement lourd, rentable seulement après des centaines de requêtes ; chemins un peu plus longs ; sensible à la taille des clusters |
 | Champ de flux | Lecture quasi gratuite par agent, chemins optimaux, rentable dès environ 10 agents | Un champ par destination ; mise à jour coûteuse quand l'obstacle est proche de la destination |
 
+### Expérience complémentaire : cartes en salles (`notebooks/analyse.ipynb`, section 5)
+
+Les benchmarks utilisent des cartes aléatoires uniformes. Pour tester HPA\* sur une structure plus proche d'une carte de jeu, `src/salles.py` génère des salles séparées par des murs et reliées par des portes de 2 cases, avec 8 % d'obstacles isolés à l'intérieur. La carte compte au total environ 20 % d'obstacles, comme la carte de référence. Protocole identique aux benchmarks : carte 100×100, 100 requêtes à destinations différentes, 3 graines.
+
+| Carte (clusters de 10) | Nœuds abstraits | Gain de HPA\* par requête | Rentable dès | Ratio moyen (max) |
+|---|---|---|---|---|
+| Aléatoire 20 % | ≈ 990 | ≈ 1,2× | plusieurs centaines, jusqu'à ≈ 1 400 requêtes | 1,022 (2,00) |
+| Salles de 10 : murs sur les frontières des clusters | ≈ 360 | ≈ 3,6 à 3,9× | ≈ 30 requêtes | 1,026 (1,25) |
+| Salles de 12 : murs décalés par rapport aux clusters | ≈ 880 | ≈ 1,3 à 1,5× | ≈ 400 à 700 requêtes | 1,036 (1,25) |
+
+- **L'avantage de HPA\* vient de l'alignement, pas des salles elles-mêmes.** Quand les frontières des clusters tombent sur les murs, seules les portes créent des transitions : le graphe abstrait est presque 3 fois plus petit, la préparation 5 à 8 fois plus courte, et HPA\* devient rentable presque tout de suite.
+- **Le balayage des tailles de clusters (5, 8, 10, 12, 20) le confirme.** Les tailles qui divisent 10 font mieux sur les salles que sur la carte aléatoire, alors que 8 et 12 font à peu près pareil. Avec des clusters de 20, HPA\* reste malgré tout plus lent qu'A\*.
+- **Conséquence pratique :** sur une vraie carte de jeu, il vaudrait mieux découper la carte selon ses salles et couloirs plutôt qu'en carrés fixes.
+- **Qualité selon la longueur du chemin (section 2 du notebook).** Sur 400 requêtes (carte 100×100), HPA\* est optimal dans 58 % des cas, avec un surcoût moyen de 2,2 %. Le pire cas touche les trajets courts : 1,4 sous 20 pas, contre 1,06 au-delà de 100 pas.
+
 ### Premières mesures (missions 3 et 4)
 
 Première mesure, une seule exécution (`python -m src.flow_field`) : carte 100x100, 20 % d'obstacles, seed 42, 200 agents vers la même destination. Les temps dépendent de la machine.
@@ -247,20 +265,48 @@ Mise à jour incrémentale, une seule exécution (`python -m src.dynamic_experim
 - Déplacements limités à 4 directions et coût uniforme.
 - **Benchmarks** :
   - une seule exécution sur une seule machine, en Python pur ;
-  - cartes aléatoires uniformes, peu représentatives des cartes de jeu (couloirs, salles) ;
+  - cartes aléatoires uniformes, peu représentatives des cartes de jeu. L'expérience sur cartes en salles corrige en partie ce point, mais reste sur des cartes générées, avec des salles carrées régulières ; aucune carte de jeu réelle n'a été testée (par exemple le benchmark de Sturtevant) ;
   - paramètres variés un par un, sans étudier leurs interactions ;
   - nœuds développés pendant le prétraitement HPA* non comptés (seul le temps est mesuré) ;
   - requêtes du champ de flux de l'ordre de la microseconde, donc bruitées.
 
+- **Démo** : le temps affiché pour une seule requête est bruité (une seule mesure) ; les agents ne gèrent pas les collisions entre eux.
+
+### Plan B pour la démonstration
+
+Aucun service externe, réseau ou GPU n'est nécessaire : tout tourne en local, en Python. Si la fenêtre pygame ne s'ouvre pas sur la machine de présentation :
+1. le **notebook est livré déjà exécuté** : ses figures (les trois méthodes, les benchmarks, les cartes en salles) s'affichent sans rien relancer, y compris sur GitHub ;
+2. `python -m src.demo --capture demo.png` produit une image de la démo **sans ouvrir de fenêtre** ;
+3. les graphiques des benchmarks sont déjà dans `data/results/*.png`.
+
 ## Répartition du travail
 
-À compléter.
+Le travail a été découpé en deux blocs, chacun sous la responsabilité d'un membre ; l'historique Git de la branche `feat/a2-pathfinding` le reflète.
+
+- **@StarkMac22 : algorithmes et mesures.**
+  - Initialisation du projet, grille, A\* et vérificateur indépendant.
+  - HPA\* à deux niveaux, champ de flux, mises à jour incrémentales après ajout ou retrait d'obstacles.
+  - Protocole et scripts de benchmark, graphiques, `data/results/SYNTHESE.md`.
+  - Tests associés (255).
+- **@Will-emma : démonstration, analyse et restitution.**
+  - Démo interactive `src/demo.py` et ses tests.
+  - Générateur de cartes en salles `src/salles.py` et ses tests.
+  - Notebook `notebooks/analyse.ipynb` : visualisations, lecture des benchmarks, analyse de la qualité selon la longueur, expérience sur les cartes en salles.
+  - Compléments du README (installation multi-plateforme, démo, notebook, résultats, plan B), slides et préparation de la soutenance.
+
+Mode de collaboration : une branche commune `feat/a2-pathfinding`, des commits par fonctionnalité, et des tests lancés avant chaque push. Chaque bloc s'appuie sur l'interface de l'autre (`SearchResult`, `HPAStar`, `FlowField`, `update`) sans la modifier.
 
 ## Utilisation d'un assistant IA
 
-Ce projet a été développé avec l'aide de l'assistant de code Claude Code (Anthropic). Il a participé à l'écriture du code et des tests ; le groupe a relu, exécuté et validé chaque contribution.
+Ce projet a été développé avec l'aide de l'assistant de code Claude Code (Anthropic), pour les deux blocs : écriture du code, des tests, du notebook et de la documentation. Chaque membre a relu, exécuté et validé les contributions de son bloc ; les résultats chiffrés viennent d'exécutions réelles des scripts et du notebook.
 
 ## Licence et références
 
-- Botea, Müller & Schaeffer, *Near Optimal Hierarchical Path-Finding (HPA\*)*, JGD, 2004.
+**Licence.** Le code du groupe est distribué sous la licence MIT du dépôt. Les données sont toutes générées par le code (voir [`data/README.md`](data/README.md)) : aucun jeu de données externe. Bibliothèques utilisées : pygame (LGPL 2.1), matplotlib (licence matplotlib, de type BSD), numpy (BSD), Jupyter (BSD), pytest (MIT).
+
+**Références.**
+- Hart, Nilsson & Raphael, *A Formal Basis for the Heuristic Determination of Minimum Cost Paths*, IEEE Transactions on Systems Science and Cybernetics, 1968 (A\*).
+- Botea, Müller & Schaeffer, *Near Optimal Hierarchical Path-Finding (HPA\*)*, Journal of Game Development, 2004.
+- Emerson, *Crowd Pathfinding and Steering Using Flow Field Tiles*, Game AI Pro, chapitre 23, 2013 (champs de flux).
+- Sturtevant, *Benchmarks for Grid-Based Pathfinding*, IEEE Transactions on Computational Intelligence and AI in Games, 2012.
 - Millington & Funge, *Artificial Intelligence for Games*, 3e éd.
