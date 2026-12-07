@@ -22,6 +22,9 @@
 | `src/verifier.py` | Vérificateur indépendant d'un chemin (départ, arrivée, obstacles, limites, déplacements, coût) |
 | `src/hpa.py` | HPA* à deux niveaux : clusters, entrées et transitions, graphe abstrait (prétraitement), puis recherche abstraite et raffinement en chemin concret |
 | `src/flow_field.py` | Champ de flux : BFS depuis la destination (champ de distances), flèche vers un voisin plus proche (champ de directions), lecture du chemin de chaque agent sans recherche |
+| `src/dynamic_experiment.py` | Expérience : mise à jour incrémentale vs reconstruction complète après ajout/retrait d'obstacles |
+
+`HPAStar` et `FlowField` offrent `add_obstacle(pos)`, `remove_obstacle(pos)` (modifient la grille puis mettent à jour la structure) et `update(pos)` (la grille a déjà été modifiée : utile quand plusieurs structures partagent la même grille). `update` renvoie ce qui a été recalculé et le temps mis.
 
 Les trois algorithmes renvoient un `SearchResult` (chemin, coût, nœuds développés, temps) ; `HPAResult` et `FlowFieldResult` y ajoutent le temps de prétraitement. Tous les chemins sont contrôlés par `verifier.py`, qui ne dépend d'aucun algorithme.
 
@@ -33,7 +36,23 @@ Les trois algorithmes renvoient un `SearchResult` (chemin, coût, nœuds dévelo
 
 Le champ est calculé une fois et partagé par tous les agents qui vont vers la même destination.
 
-À venir : visualisation, benchmarks complets, mise à jour incrémentale.
+### Obstacles dynamiques : mise à jour incrémentale
+
+**HPA\*.** Une case ne change que la sous-grille de son cluster et, si elle est au bord, la ou les frontières qui la contiennent. `update(pos)` :
+1. recopie la case dans la sous-grille de son cluster ;
+2. rescanne seulement les frontières qui contiennent la case (arêtes inter-clusters supprimées puis recréées) ;
+3. reconstruit les nœuds et arêtes internes du cluster de la case, plus ceux des clusters voisins **seulement si les transitions de leur frontière commune ont changé** ;
+4. supprime les nœuds devenus isolés. Le reste du graphe n'est pas touché.
+
+**Champ de flux.** Deux cas, car ajouter un obstacle ne peut qu'allonger les distances, et en retirer un ne peut que les raccourcir :
+- *retrait* : la case prend la distance (meilleur voisin + 1), puis un BFS propage les améliorations à partir d'elle. Une zone déconnectée peut ainsi redevenir accessible ;
+- *ajout* : seules les cases dont la chaîne de flèches passait par la case bloquée (son « sous-arbre ») peuvent changer. On les invalide, puis on les recalcule à partir de leurs bords encore valides (Dijkstra limité au sous-arbre, car ces points de départ n'ont pas tous la même distance). Les cases jamais atteintes deviennent inaccessibles ;
+- les flèches sont recalculées pour les cases modifiées et leurs voisines ;
+- *exception* : si la case modifiée est la destination elle-même, on fait une **reconstruction complète**, signalée par `reconstruction_complete: True`.
+
+**Garantie testée** : après chaque modification, le graphe HPA\* et le champ de flux mis à jour sont **identiques** à ceux d'une reconstruction complète (750 modifications aléatoires dans les tests, 40 dans l'expérience).
+
+À venir : visualisation, benchmarks complets.
 
 ## Installation
 
@@ -75,6 +94,7 @@ Mesures reproductibles (carte 100x100, 20 % d'obstacles, seed 42) :
 ```bash
 python -m src.hpa          # HPA* vs A*, 200 requêtes aléatoires
 python -m src.flow_field   # champ de flux vs A*, 200 agents vers une même destination
+python -m src.dynamic_experiment  # mise à jour incrémentale vs reconstruction complète, 40 modifications
 ```
 
 ## Tests
@@ -84,7 +104,7 @@ source .venv/bin/activate
 python -m pytest -v
 ```
 
-Cas couverts : génération reproductible, carte sans obstacle, détour, destination inaccessible, départ/arrivée invalide, départ = arrivée, obstacle ajouté dynamiquement, chemins invalides (obstacle, hors carte, diagonale, saut, coût faux) et optimalité de A* comparée à un BFS sur 50 cartes aléatoires ; pour HPA* : découpage en clusters, cartes non divisibles, entrées courtes/longues, frontières bloquées, départ/arrivée sur une frontière, détour hors du cluster, destination inaccessible, et comparaison à A* sur 60 cas (complétude, validité, ratio ≥ 1) ; pour les champs de flux : carte avec et sans obstacles, champ de distances, destination inaccessible ou invalide, départ invalide, départ = arrivée, plusieurs agents, absence de boucle, réutilisation du champ sans recalcul, et même coût qu'A* sur 113 comparaisons (30 cartes).
+Cas couverts : génération reproductible, carte sans obstacle, détour, destination inaccessible, départ/arrivée invalide, départ = arrivée, obstacle ajouté dynamiquement, chemins invalides (obstacle, hors carte, diagonale, saut, coût faux) et optimalité de A* comparée à un BFS sur 50 cartes aléatoires ; pour HPA* : découpage en clusters, cartes non divisibles, entrées courtes/longues, frontières bloquées, départ/arrivée sur une frontière, détour hors du cluster, destination inaccessible, et comparaison à A* sur 60 cas (complétude, validité, ratio ≥ 1) ; pour les champs de flux : carte avec et sans obstacles, champ de distances, destination inaccessible ou invalide, départ invalide, départ = arrivée, plusieurs agents, absence de boucle, réutilisation du champ sans recalcul, et même coût qu'A* sur 113 comparaisons (30 cartes) ; pour les obstacles dynamiques (`test_dynamic_obstacles.py`) : obstacle sur un chemin, sur une frontière de clusters, à l'intérieur d'un cluster, suppression d'obstacle, blocage puis réouverture d'un passage, modification de la destination, 30 suites de 25 modifications sur cartes divisibles ou non (égalité stricte avec une reconstruction complète, validité, accessibilité identique à A*, coût exact pour le champ de flux, coût ≥ A* pour HPA*), absence de boucle.
 
 ## Résultats et évaluation
 
@@ -99,11 +119,26 @@ Première mesure, une seule exécution (`python -m src.flow_field`) : carte 100x
 | Ratio de qualité vs A* | 1 | 1,000 (moyen et max) |
 | Chemins valides | 200/200 | 200/200 |
 
+Mise à jour incrémentale, une seule exécution (`python -m src.dynamic_experiment`) : même carte, destination (86, 53), 40 modifications (20 obstacles posés sur un chemin existant, 20 obstacles retirés), 20 requêtes de contrôle après chaque modification.
+
+| | Reconstruction complète (moyenne) | Mise à jour incrémentale (moyenne / max) | Quantité recalculée |
+|---|---|---|---|
+| HPA\* (100 clusters) | 187,02 ms | 2,16 ms / 4,91 ms | 1,25 cluster en moyenne (min 1, max 3) |
+| Champ de flux | 12,67 ms | 2,353 ms / 15,53 ms | 416 cases en moyenne (min 0, max 3 200) |
+
+- Structures identiques à la reconstruction complète : 40/40.
+- Accessibilité identique à A\* : 800/800 requêtes.
+- Chemins valides : HPA\* 799/799, champ de flux 799/799.
+- Ratio de qualité vs A\* : HPA\* moyen 1,042 (max 1,800), champ de flux 1,000 (max 1,000).
+
 Benchmarks complets à venir.
 
 ## Limites et plan B
 
-À compléter.
+- **HPA\*** : chemins non optimaux (ratio max mesuré 1,8 après modifications), pas de lissage ; un seul niveau de hiérarchie ; prétraitement coûteux ; mémoire des chemins internes. La mise à jour reconstruit entièrement les arêtes internes d'un cluster touché (toutes les paires de nœuds), même si une seule arête est concernée.
+- **Champ de flux** : un champ par destination ; la construction parcourt toute la zone accessible ; agents indépendants (pas d'évitement entre agents). La mise à jour incrémentale n'est pas toujours rentable : un obstacle posé près de la destination invalide un grand sous-arbre (jusqu'à 3 200 cases mesurées), et la mise à jour a alors été plus lente que la reconstruction complète (15,53 ms contre 12,67 ms en moyenne). Modifier la destination elle-même provoque une reconstruction complète.
+- **Partage de la grille** : `add_obstacle` d'une structure ne prévient pas les autres. Si plusieurs structures partagent une grille, il faut appeler `update(pos)` sur chacune.
+- Déplacements limités à 4 directions et coût uniforme.
 
 ## Répartition du travail
 

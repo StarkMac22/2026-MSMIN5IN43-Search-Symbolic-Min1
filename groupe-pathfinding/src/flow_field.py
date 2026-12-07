@@ -12,6 +12,7 @@ Principe :
    vers la même destination.
 """
 
+import heapq
 import time
 from collections import deque
 from dataclasses import dataclass
@@ -39,15 +40,18 @@ class FlowField:
     def __init__(self, grid, goal):
         self.grid = grid
         self.goal = goal
-        # distance[r][c] = nombre de pas jusqu'à la destination, ou INACCESSIBLE
-        self.distance = [[INACCESSIBLE] * grid.width for _ in range(grid.height)]
-        # next_cell[r][c] = case suivante sur le chemin, ou None
-        self.next_cell = [[None] * grid.width for _ in range(grid.height)]
-        self.cells_visited = 0  # nœuds développés par le BFS de construction
-
         t0 = time.perf_counter()
-        self._build()
+        self.rebuild()
         self.build_time_s = time.perf_counter() - t0
+
+    def rebuild(self):
+        """Reconstruction complète du champ (repart de zéro)."""
+        # distance[r][c] = nombre de pas jusqu'à la destination, ou INACCESSIBLE
+        self.distance = [[INACCESSIBLE] * self.grid.width for _ in range(self.grid.height)]
+        # next_cell[r][c] = case suivante sur le chemin, ou None
+        self.next_cell = [[None] * self.grid.width for _ in range(self.grid.height)]
+        self.cells_visited = 0  # nœuds développés par le BFS de construction
+        self._build()
 
     def _build(self):
         """BFS depuis la destination, puis calcul des directions."""
@@ -66,18 +70,133 @@ class FlowField:
                     self.distance[nr][nc] = self.distance[r][c] + 1
                     file.append((nr, nc))
 
-        # 2. Champ de directions : chaque case pointe vers un voisin à distance d - 1.
-        # L'ordre fixe de DIRECTIONS rend le choix déterministe en cas d'égalité.
+        # 2. Champ de directions.
         for r in range(self.grid.height):
             for c in range(self.grid.width):
-                d = self.distance[r][c]
-                if d <= 0:
-                    continue  # inaccessible, ou destination elle-même
-                for dr, dc in DIRECTIONS:
-                    nr, nc = r + dr, c + dc
-                    if self.grid.in_bounds((nr, nc)) and self.distance[nr][nc] == d - 1:
-                        self.next_cell[r][c] = (nr, nc)
-                        break
+                self._set_direction((r, c))
+
+    def _set_direction(self, pos):
+        """La case pointe vers son premier voisin (ordre fixe de DIRECTIONS) à distance d - 1."""
+        r, c = pos
+        d = self.distance[r][c]
+        self.next_cell[r][c] = None
+        if d <= 0:
+            return  # inaccessible, obstacle, ou destination elle-même
+        for dr, dc in DIRECTIONS:
+            nr, nc = r + dr, c + dc
+            if self.grid.in_bounds((nr, nc)) and self.distance[nr][nc] == d - 1:
+                self.next_cell[r][c] = (nr, nc)
+                return
+
+    # ------------------------------------------------------------------
+    # Mise à jour incrémentale (obstacles dynamiques)
+    # ------------------------------------------------------------------
+
+    def add_obstacle(self, pos):
+        """Ajoute un obstacle sur la carte et met à jour le champ."""
+        self.grid.add_obstacle(pos)
+        return self.update(pos)
+
+    def remove_obstacle(self, pos):
+        """Retire un obstacle de la carte et met à jour le champ."""
+        self.grid.remove_obstacle(pos)
+        return self.update(pos)
+
+    def update(self, pos):
+        """Met à jour le champ après un changement de la case `pos` dans la grille.
+
+        Seules les cases dont la distance peut changer sont recalculées.
+        Exception : si la case modifiée est la destination elle-même, on
+        reconstruit tout (et le résultat l'indique).
+        """
+        t0 = time.perf_counter()
+        if pos == self.goal:
+            self.rebuild()
+            n, complet = self.grid.width * self.grid.height, True
+        else:
+            modifiees = self._open(pos) if self.grid.is_free(pos) else self._close(pos)
+            # Les directions changent pour les cases modifiées et leurs voisines.
+            a_orienter = set(modifiees)
+            for r, c in modifiees:
+                a_orienter.update((r + dr, c + dc) for dr, dc in DIRECTIONS
+                                  if self.grid.in_bounds((r + dr, c + dc)))
+            for p in a_orienter:
+                self._set_direction(p)
+            n, complet = len(modifiees), False
+        return {"cases_recalculees": n, "reconstruction_complete": complet,
+                "temps_s": time.perf_counter() - t0}
+
+    def _open(self, pos):
+        """Une case devient libre : les distances ne peuvent que DIMINUER.
+
+        On donne à la case la distance (meilleur voisin + 1), puis on propage
+        en largeur les améliorations depuis elle. Une zone jusque-là coupée
+        de la destination peut ainsi redevenir accessible.
+        """
+        voisins = [self.distance[r][c] for r, c in self.grid.neighbors(pos)
+                   if self.distance[r][c] != INACCESSIBLE]
+        if not voisins:
+            return set()  # case encore coupée de la destination
+        self.distance[pos[0]][pos[1]] = min(voisins) + 1
+        modifiees = {pos}
+        file = deque([pos])
+        while file:
+            u = file.popleft()
+            du = self.distance[u[0]][u[1]]
+            for r, c in self.grid.neighbors(u):
+                if self.distance[r][c] == INACCESSIBLE or self.distance[r][c] > du + 1:
+                    self.distance[r][c] = du + 1
+                    modifiees.add((r, c))
+                    file.append((r, c))
+        return modifiees
+
+    def _close(self, pos):
+        """Une case devient obstacle : les distances ne peuvent qu'AUGMENTER.
+
+        Seules les cases dont la chaîne de flèches passait par `pos` (le
+        « sous-arbre » de pos) peuvent être touchées : les autres gardent
+        un chemin intact. On invalide ce sous-arbre puis on le recalcule
+        à partir de ses bords encore valides (Dijkstra limité au sous-arbre,
+        car les points de départ n'ont pas tous la même distance).
+        """
+        # 1. Sous-arbre : cases dont la flèche mène (directement ou non) à pos.
+        sous_arbre = {pos}
+        file = deque([pos])
+        while file:
+            u = file.popleft()
+            for dr, dc in DIRECTIONS:
+                v = (u[0] + dr, u[1] + dc)
+                if self.grid.in_bounds(v) and v not in sous_arbre and self.next_cell[v[0]][v[1]] == u:
+                    sous_arbre.add(v)
+                    file.append(v)
+
+        # 2. Invalidation.
+        for r, c in sous_arbre:
+            self.distance[r][c] = INACCESSIBLE
+
+        # 3. Points de départ : cases du sous-arbre voisines d'une case valide hors sous-arbre.
+        tas = []
+        for u in sous_arbre:
+            if not self.grid.is_free(u):
+                continue
+            bords = [self.distance[r][c] for r, c in self.grid.neighbors(u)
+                     if (r, c) not in sous_arbre and self.distance[r][c] != INACCESSIBLE]
+            if bords:
+                self.distance[u[0]][u[1]] = min(bords) + 1
+                heapq.heappush(tas, (min(bords) + 1, u))
+
+        # 4. Propagation à l'intérieur du sous-arbre. Les cases jamais atteintes
+        # restent INACCESSIBLE : elles sont maintenant coupées de la destination.
+        while tas:
+            d, u = heapq.heappop(tas)
+            if d > self.distance[u[0]][u[1]]:
+                continue  # entrée périmée
+            for r, c in self.grid.neighbors(u):
+                if (r, c) in sous_arbre and (self.distance[r][c] == INACCESSIBLE
+                                             or self.distance[r][c] > d + 1):
+                    self.distance[r][c] = d + 1
+                    heapq.heappush(tas, (d + 1, (r, c)))
+        return sous_arbre
 
     def distance_to_goal(self, pos):
         """Distance de la case à la destination, None si inaccessible ou invalide."""

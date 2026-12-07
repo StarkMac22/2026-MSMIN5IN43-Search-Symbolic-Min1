@@ -102,54 +102,133 @@ class HPAStar:
         for cl in clusters:
             r0, r1, c0, c1 = self.cluster_bounds(cl)
             self._sub_grids[cl] = Grid([ligne[c0:c1] for ligne in self.grid.cells[r0:r1]])
-            self.cluster_nodes[cl] = set()
 
-        # 1. Entrées entre chaque cluster et ses voisins de droite et du bas.
+        # 1. Transitions sur chaque frontière (cluster, voisin de droite / du bas).
+        # border_transitions[(cl_a, cl_b)] = [(case côté a, case côté b), ...]
+        self.border_transitions = {}
         for i, j in clusters:
             if j + 1 < self.n_cluster_cols:
-                self._add_entrances((i, j), (i, j + 1))
+                self._rescan_border(((i, j), (i, j + 1)))
             if i + 1 < self.n_cluster_rows:
-                self._add_entrances((i, j), (i + 1, j))
+                self._rescan_border(((i, j), (i + 1, j)))
 
-        # 2. Arêtes internes : distance réelle entre chaque paire de nœuds du cluster.
+        # 2. Nœuds et arêtes internes de chaque cluster.
         for cl in clusters:
-            nodes = sorted(self.cluster_nodes[cl])
-            for k, a in enumerate(nodes):
-                for b in nodes[k + 1:]:
-                    path, _ = self._local_path(cl, a, b)
-                    if path is not None:
-                        self._add_edge(a, b, path)
+            self._rebuild_cluster(cl)
 
-    def _add_entrances(self, cl_a, cl_b):
-        """Trouve les entrées sur la frontière entre deux clusters voisins.
-
-        Une entrée est une suite maximale de paires de cases face à face,
-        libres des deux côtés de la frontière.
-        """
+    def _border_pairs(self, cl_a, cl_b):
+        """Paires de cases face à face sur la frontière entre cl_a et son voisin cl_b."""
         r0, r1, c0, c1 = self.cluster_bounds(cl_a)
         if cl_b[1] > cl_a[1]:  # voisin à droite : frontière verticale
-            paires = [((r, c1 - 1), (r, c1)) for r in range(r0, r1)]
-        else:  # voisin en dessous : frontière horizontale
-            paires = [((r1 - 1, c), (r1, c)) for c in range(c0, c1)]
+            return [((r, c1 - 1), (r, c1)) for r in range(r0, r1)]
+        return [((r1 - 1, c), (r1, c)) for c in range(c0, c1)]  # voisin en dessous
 
+    def _scan_border(self, cl_a, cl_b):
+        """Transitions d'une frontière.
+
+        Une entrée est une suite maximale de paires de cases face à face,
+        libres des deux côtés. Une entrée courte reçoit une transition au
+        milieu, une entrée longue deux transitions (une à chaque bout).
+        """
+        transitions = []
         segment = []
-        for a, b in paires + [(None, None)]:  # sentinelle pour fermer le dernier segment
+        for a, b in self._border_pairs(cl_a, cl_b) + [(None, None)]:  # sentinelle de fin
             if a is not None and self.grid.is_free(a) and self.grid.is_free(b):
                 segment.append((a, b))
             elif segment:
-                self._add_transitions(segment, cl_a, cl_b)
+                if len(segment) >= LONGUEUR_ENTREE_DOUBLE:
+                    transitions += [segment[0], segment[-1]]
+                else:
+                    transitions.append(segment[len(segment) // 2])
                 segment = []
+        return transitions
 
-    def _add_transitions(self, segment, cl_a, cl_b):
-        """Place une transition au milieu (entrée courte) ou deux aux bouts (entrée longue)."""
-        if len(segment) >= LONGUEUR_ENTREE_DOUBLE:
-            choisies = [segment[0], segment[-1]]
-        else:
-            choisies = [segment[len(segment) // 2]]
-        for a, b in choisies:
-            self.cluster_nodes[cl_a].add(a)
-            self.cluster_nodes[cl_b].add(b)
+    def _rescan_border(self, border):
+        """Recalcule les transitions d'une frontière et leurs arêtes inter-clusters.
+
+        Retourne True si l'ensemble des transitions a changé.
+        """
+        anciennes = self.border_transitions.get(border, [])
+        for a, b in anciennes:
+            self._remove_edge(a, b)
+        nouvelles = self._scan_border(*border)
+        self.border_transitions[border] = nouvelles
+        for a, b in nouvelles:
             self._add_edge(a, b, [a, b])  # arête inter-cluster de coût 1
+        return set(nouvelles) != set(anciennes)
+
+    def _cluster_borders(self, cl):
+        """Frontières (existantes) entre le cluster et ses 4 voisins."""
+        i, j = cl
+        candidates = [((i, j - 1), cl), ((i - 1, j), cl), (cl, (i, j + 1)), (cl, (i + 1, j))]
+        return [b for b in candidates if b in self.border_transitions]
+
+    def _rebuild_cluster(self, cl):
+        """Recalcule les nœuds et les arêtes internes d'un seul cluster."""
+        anciens = self.cluster_nodes.get(cl, set())
+        # Supprimer les anciennes arêtes internes (les arêtes vers d'autres clusters restent).
+        for a in anciens:
+            for v in list(self.graph.get(a, {})):
+                if self.cluster_of(v) == cl:
+                    self._remove_edge(a, v)
+
+        # Nœuds = côté `cl` des transitions de ses frontières.
+        nodes = set()
+        for border in self._cluster_borders(cl):
+            for a, b in self.border_transitions[border]:
+                nodes.add(a if border[0] == cl else b)
+        self.cluster_nodes[cl] = nodes
+
+        # Arêtes internes : distance réelle entre chaque paire de nœuds (A* local).
+        ordonnes = sorted(nodes)
+        for k, a in enumerate(ordonnes):
+            for b in ordonnes[k + 1:]:
+                path, _ = self._local_path(cl, a, b)
+                if path is not None:
+                    self._add_edge(a, b, path)
+
+        # Retirer du graphe les anciens nœuds qui n'ont plus aucune arête.
+        for a in anciens:
+            if a in self.graph and not self.graph[a]:
+                del self.graph[a]
+
+    # ------------------------------------------------------------------
+    # Mise à jour incrémentale (obstacles dynamiques)
+    # ------------------------------------------------------------------
+
+    def add_obstacle(self, pos):
+        """Ajoute un obstacle sur la carte et met à jour le graphe abstrait."""
+        self.grid.add_obstacle(pos)
+        return self.update(pos)
+
+    def remove_obstacle(self, pos):
+        """Retire un obstacle de la carte et met à jour le graphe abstrait."""
+        self.grid.remove_obstacle(pos)
+        return self.update(pos)
+
+    def update(self, pos):
+        """Met à jour le graphe après un changement de la case `pos` dans la grille.
+
+        Seuls sont recalculés :
+        - le cluster qui contient la case (sa sous-grille a changé) ;
+        - les frontières qui contiennent la case ;
+        - les clusters voisins dont les transitions ont changé.
+        Le reste du graphe est conservé tel quel.
+        """
+        t0 = time.perf_counter()
+        cl = self.cluster_of(pos)
+        r0, _, c0, _ = self.cluster_bounds(cl)
+        self._sub_grids[cl].cells[pos[0] - r0][pos[1] - c0] = self.grid.cells[pos[0]][pos[1]]
+
+        a_recalculer = {cl}
+        for border in self._cluster_borders(cl):
+            if any(pos in paire for paire in self._border_pairs(*border)):
+                if self._rescan_border(border):
+                    a_recalculer.update(border)  # les deux clusters de la frontière
+
+        for c in a_recalculer:
+            self._rebuild_cluster(c)
+        return {"clusters_recalcules": len(a_recalculer), "temps_s": time.perf_counter() - t0}
 
     def _add_edge(self, a, b, path):
         """Ajoute l'arête a <-> b dans les deux sens avec son chemin concret."""
@@ -159,6 +238,13 @@ class HPAStar:
             self.graph.setdefault(b, {})[a] = cost
             self.paths[(a, b)] = path
             self.paths[(b, a)] = path[::-1]
+
+    def _remove_edge(self, a, b):
+        """Supprime l'arête a <-> b (si elle existe) et ses chemins mémorisés."""
+        self.graph.get(a, {}).pop(b, None)
+        self.graph.get(b, {}).pop(a, None)
+        self.paths.pop((a, b), None)
+        self.paths.pop((b, a), None)
 
     # ------------------------------------------------------------------
     # Requête
