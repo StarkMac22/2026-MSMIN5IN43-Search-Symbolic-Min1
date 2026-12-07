@@ -23,6 +23,9 @@
 | `src/hpa.py` | HPA* à deux niveaux : clusters, entrées et transitions, graphe abstrait (prétraitement), puis recherche abstraite et raffinement en chemin concret |
 | `src/flow_field.py` | Champ de flux : BFS depuis la destination (champ de distances), flèche vers un voisin plus proche (champ de directions), lecture du chemin de chaque agent sans recherche |
 | `src/dynamic_experiment.py` | Expérience : mise à jour incrémentale vs reconstruction complète après ajout/retrait d'obstacles |
+| `src/benchmark.py` | Benchmarks comparatifs reproductibles (scénarios, métriques, CSV, tableaux Markdown) |
+| `src/plots.py` | Graphiques PNG des benchmarks (matplotlib) |
+| `data/results/` | Résultats réels : CSV, PNG, `tableaux.md` (généré), `SYNTHESE.md` (interprétation) |
 
 `HPAStar` et `FlowField` offrent `add_obstacle(pos)`, `remove_obstacle(pos)` (modifient la grille puis mettent à jour la structure) et `update(pos)` (la grille a déjà été modifiée : utile quand plusieurs structures partagent la même grille). `update` renvoie ce qui a été recalculé et le temps mis.
 
@@ -52,7 +55,7 @@ Le champ est calculé une fois et partagé par tous les agents qui vont vers la 
 
 **Garantie testée** : après chaque modification, le graphe HPA\* et le champ de flux mis à jour sont **identiques** à ceux d'une reconstruction complète (750 modifications aléatoires dans les tests, 40 dans l'expérience).
 
-À venir : visualisation, benchmarks complets.
+À venir : visualisation.
 
 ## Installation
 
@@ -97,6 +100,13 @@ python -m src.flow_field   # champ de flux vs A*, 200 agents vers une même dest
 python -m src.dynamic_experiment  # mise à jour incrémentale vs reconstruction complète, 40 modifications
 ```
 
+Benchmarks complets :
+
+```bash
+python -m src.benchmark --quick   # ~2 s, petites cartes -> data/results/quick/
+python -m src.benchmark           # ~70 s, protocole complet -> data/results/
+```
+
 ## Tests
 
 ```bash
@@ -104,9 +114,50 @@ source .venv/bin/activate
 python -m pytest -v
 ```
 
-Cas couverts : génération reproductible, carte sans obstacle, détour, destination inaccessible, départ/arrivée invalide, départ = arrivée, obstacle ajouté dynamiquement, chemins invalides (obstacle, hors carte, diagonale, saut, coût faux) et optimalité de A* comparée à un BFS sur 50 cartes aléatoires ; pour HPA* : découpage en clusters, cartes non divisibles, entrées courtes/longues, frontières bloquées, départ/arrivée sur une frontière, détour hors du cluster, destination inaccessible, et comparaison à A* sur 60 cas (complétude, validité, ratio ≥ 1) ; pour les champs de flux : carte avec et sans obstacles, champ de distances, destination inaccessible ou invalide, départ invalide, départ = arrivée, plusieurs agents, absence de boucle, réutilisation du champ sans recalcul, et même coût qu'A* sur 113 comparaisons (30 cartes) ; pour les obstacles dynamiques (`test_dynamic_obstacles.py`) : obstacle sur un chemin, sur une frontière de clusters, à l'intérieur d'un cluster, suppression d'obstacle, blocage puis réouverture d'un passage, modification de la destination, 30 suites de 25 modifications sur cartes divisibles ou non (égalité stricte avec une reconstruction complète, validité, accessibilité identique à A*, coût exact pour le champ de flux, coût ≥ A* pour HPA*), absence de boucle.
+Cas couverts : génération reproductible, carte sans obstacle, détour, destination inaccessible, départ/arrivée invalide, départ = arrivée, obstacle ajouté dynamiquement, chemins invalides (obstacle, hors carte, diagonale, saut, coût faux) et optimalité de A* comparée à un BFS sur 50 cartes aléatoires ; pour HPA* : découpage en clusters, cartes non divisibles, entrées courtes/longues, frontières bloquées, départ/arrivée sur une frontière, détour hors du cluster, destination inaccessible, et comparaison à A* sur 60 cas (complétude, validité, ratio ≥ 1) ; pour les champs de flux : carte avec et sans obstacles, champ de distances, destination inaccessible ou invalide, départ invalide, départ = arrivée, plusieurs agents, absence de boucle, réutilisation du champ sans recalcul, et même coût qu'A* sur 113 comparaisons (30 cartes) ; pour les obstacles dynamiques (`test_dynamic_obstacles.py`) : obstacle sur un chemin, sur une frontière de clusters, à l'intérieur d'un cluster, suppression d'obstacle, blocage puis réouverture d'un passage, modification de la destination, 30 suites de 25 modifications sur cartes divisibles ou non (égalité stricte avec une reconstruction complète, validité, accessibilité identique à A*, coût exact pour le champ de flux, coût ≥ A* pour HPA*), absence de boucle ; pour les benchmarks (`test_benchmark.py`) : reproductibilité des instances et des métriques, destination commune, ratios sans division par zéro (coût nul, coût infini), seuil de rentabilité, requêtes inaccessibles, cohérence des métriques, validité des chemins, plan « un paramètre à la fois », agrégation des graines, génération des CSV et de tous les fichiers. Aucun test ne repose sur un seuil de temps.
 
 ## Résultats et évaluation
+
+### Benchmarks comparatifs (`python -m src.benchmark`)
+
+**Protocole.** On part de la configuration de référence : carte 100×100, 20 % d'obstacles, clusters 10×10, 100 requêtes. On fait varier **un paramètre à la fois** :
+- taille de la carte : 50, 100, 200 ;
+- densité d'obstacles : 10, 20, 30 % ;
+- taille des clusters : 5, 10, 20 ;
+- nombre de requêtes : 1, 10, 50, 100, 200.
+
+Chaque configuration est mesurée sur **3 graines**. Deux scénarios :
+- `multi` : destinations différentes, A* contre HPA* ;
+- `partage` : destination commune, A*, HPA* et champ de flux.
+
+Tous les algorithmes d'une configuration reçoivent les mêmes cartes et les mêmes couples départ/arrivée. Les requêtes inaccessibles sont comptées à part, et le ratio n'est calculé que sur les requêtes accessibles de coût non nul. Détails : [`data/results/SYNTHESE.md`](data/results/SYNTHESE.md) ; tous les chiffres : [`data/results/tableaux.md`](data/results/tableaux.md).
+
+Principaux résultats (une exécution, temps dépendant de la machine) :
+
+| | A* | HPA* (clusters 10) | Champ de flux |
+|---|---|---|---|
+| Prétraitement (100×100) | 0 | 190 à 210 ms | 13,57 ms par destination |
+| Temps par requête, 100×100 / 200×200 (`partage`) | 1,325 / 5,590 ms | 0,832 / 1,605 ms | 0,003 / 0,009 ms |
+| Rentable dès (100×100) | — | environ 400 requêtes | 7 à 11 agents |
+| Ratio de qualité moyen (max) | 1 | 1,009 à 1,036 (max 2,0 sur un chemin de 2 pas) | 1,000 |
+| Chemins invalides | 0 | 0 | 0 |
+
+- **200 agents vers une même destination** : temps total de 13,19 ms pour le champ de flux, contre 267,83 ms pour A* et 359,10 ms pour HPA* (prétraitement compris).
+- **HPA\*** : le gain par requête grandit avec la carte (0,47× en 50×50, 1,44× en 100×100, 3,22× en 200×200, scénario `multi`). Des clusters de 20 le rendent plus lent qu'A* (3,98 ms par requête), à cause de l'insertion du départ et de l'arrivée.
+- **Obstacles dynamiques** (120 modifications) :
+  - HPA* : mise à jour en 2,47 ms en moyenne, contre 198,70 ms pour une reconstruction ;
+  - champ de flux : 4,96 ms contre 13,30 ms, mais plus lente que la reconstruction dans 21 cas sur 120 ;
+  - structures identiques à la reconstruction dans 120 cas sur 120.
+
+Graphiques : [temps selon la taille](data/results/temps_vs_taille.png), [temps total selon le nombre d'agents](data/results/temps_total_vs_agents.png), [taille des clusters](data/results/hpa_taille_clusters.png), [qualité des chemins](data/results/ratio_qualite.png), [obstacles dynamiques](data/results/dynamique.png).
+
+| Algorithme | Avantages | Inconvénients |
+|---|---|---|
+| A* | Optimal, sans prétraitement, simple | Coût par requête qui croît vite avec la carte |
+| HPA* | Requêtes plus rapides sur grande carte ; mise à jour locale environ 80 fois plus rapide qu'une reconstruction | Prétraitement lourd, rentable seulement après des centaines de requêtes ; chemins un peu plus longs ; sensible à la taille des clusters |
+| Champ de flux | Lecture quasi gratuite par agent, chemins optimaux, rentable dès environ 10 agents | Un champ par destination ; mise à jour coûteuse quand l'obstacle est proche de la destination |
+
+### Premières mesures (missions 3 et 4)
 
 Première mesure, une seule exécution (`python -m src.flow_field`) : carte 100x100, 20 % d'obstacles, seed 42, 200 agents vers la même destination. Les temps dépendent de la machine.
 
@@ -131,14 +182,18 @@ Mise à jour incrémentale, une seule exécution (`python -m src.dynamic_experim
 - Chemins valides : HPA\* 799/799, champ de flux 799/799.
 - Ratio de qualité vs A\* : HPA\* moyen 1,042 (max 1,800), champ de flux 1,000 (max 1,000).
 
-Benchmarks complets à venir.
-
 ## Limites et plan B
 
 - **HPA\*** : chemins non optimaux (ratio max mesuré 1,8 après modifications), pas de lissage ; un seul niveau de hiérarchie ; prétraitement coûteux ; mémoire des chemins internes. La mise à jour reconstruit entièrement les arêtes internes d'un cluster touché (toutes les paires de nœuds), même si une seule arête est concernée.
 - **Champ de flux** : un champ par destination ; la construction parcourt toute la zone accessible ; agents indépendants (pas d'évitement entre agents). La mise à jour incrémentale n'est pas toujours rentable : un obstacle posé près de la destination invalide un grand sous-arbre (jusqu'à 3 200 cases mesurées), et la mise à jour a alors été plus lente que la reconstruction complète (15,53 ms contre 12,67 ms en moyenne). Modifier la destination elle-même provoque une reconstruction complète.
 - **Partage de la grille** : `add_obstacle` d'une structure ne prévient pas les autres. Si plusieurs structures partagent une grille, il faut appeler `update(pos)` sur chacune.
 - Déplacements limités à 4 directions et coût uniforme.
+- **Benchmarks** :
+  - une seule exécution sur une seule machine, en Python pur ;
+  - cartes aléatoires uniformes, peu représentatives des cartes de jeu (couloirs, salles) ;
+  - paramètres variés un par un, sans étudier leurs interactions ;
+  - nœuds développés pendant le prétraitement HPA* non comptés (seul le temps est mesuré) ;
+  - requêtes du champ de flux de l'ordre de la microseconde, donc bruitées.
 
 ## Répartition du travail
 

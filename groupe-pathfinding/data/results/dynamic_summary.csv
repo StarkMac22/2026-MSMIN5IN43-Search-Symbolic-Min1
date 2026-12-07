@@ -1,0 +1,4 @@
+seed,size,density,n_modifs,identical_to_rebuild,queries,queries_accessible,accessibility_match,hpa_valid,flow_valid,hpa_ratio_mean,hpa_ratio_max,flow_ratio_mean
+0,100,0.2,40,40,800,799,800,799,799,1.0158283616885067,1.5714285714285714,1.0
+1,100,0.2,40,40,800,799,800,799,799,1.0179703421697515,1.5454545454545454,1.0
+2,100,0.2,40,40,800,799,800,799,799,1.0134694942699625,1.2222222222222223,1.0

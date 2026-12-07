@@ -30,3 +30,4 @@ data/raw/
 *.edf
 *.dat
 *.hea
+data/results/quick/
