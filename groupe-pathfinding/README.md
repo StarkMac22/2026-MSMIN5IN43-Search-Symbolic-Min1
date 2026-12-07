@@ -62,7 +62,14 @@ Le champ est calculé une fois et partagé par tous les agents qui vont vers la 
 
 ## Installation
 
-Python 3.12 recommandé (pygame 2.6 n'a pas encore de paquet prêt à installer pour les versions plus récentes). Toutes les commandes se lancent depuis le dossier `groupe-pathfinding`.
+Python 3.12 recommandé (pygame 2.6 n'a pas encore de paquet prêt à installer pour les versions plus récentes). Toutes les commandes se lancent depuis le dossier `groupe-pathfinding`. Pour s'y rendre depuis un clone du dépôt (même commande sous macOS, Linux et Windows) :
+
+```bash
+git clone https://github.com/jsboigeEPF/2026-MSMIN5IN43-Search-Symbolic-Min1.git
+cd 2026-MSMIN5IN43-Search-Symbolic-Min1/groupe-pathfinding
+```
+
+Après la fusion de la PR, le dossier est sur la branche `main` du dépôt du cours ; avant, il est sur la branche `feat/a2-pathfinding` du fork (`git clone -b feat/a2-pathfinding https://github.com/StarkMac22/2026-MSMIN5IN43-Search-Symbolic-Min1.git`).
 
 **macOS / Linux**
 
