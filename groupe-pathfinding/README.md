@@ -25,6 +25,7 @@
 | `src/dynamic_experiment.py` | Expérience : mise à jour incrémentale vs reconstruction complète après ajout/retrait d'obstacles |
 | `src/benchmark.py` | Benchmarks comparatifs reproductibles (scénarios, métriques, CSV, tableaux Markdown) |
 | `src/plots.py` | Graphiques PNG des benchmarks (matplotlib) |
+| `src/demo.py` | Démo interactive (pygame) : les trois chemins sur la même carte, structure HPA\*, champ de flux, obstacles à la souris, agents |
 | `data/results/` | Résultats réels : CSV, PNG, `tableaux.md` (généré), `SYNTHESE.md` (interprétation) |
 
 `HPAStar` et `FlowField` offrent `add_obstacle(pos)`, `remove_obstacle(pos)` (modifient la grille puis mettent à jour la structure) et `update(pos)` (la grille a déjà été modifiée : utile quand plusieurs structures partagent la même grille). `update` renvoie ce qui a été recalculé et le temps mis.
@@ -55,15 +56,52 @@ Le champ est calculé une fois et partagé par tous les agents qui vont vers la 
 
 **Garantie testée** : après chaque modification, le graphe HPA\* et le champ de flux mis à jour sont **identiques** à ceux d'une reconstruction complète (750 modifications aléatoires dans les tests, 40 dans l'expérience).
 
-À venir : visualisation.
-
 ## Installation
 
+Python 3.12 recommandé (pygame 2.6 n'a pas encore de paquet prêt à installer pour les versions plus récentes). Toutes les commandes se lancent depuis le dossier `groupe-pathfinding`.
+
+**macOS / Linux**
+
 ```bash
-python -m venv .venv
+python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 ```
+
+**Windows (PowerShell)**
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+```
+
+Si PowerShell refuse d'exécuter le script d'activation, lancer une fois `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
+
+Une fois l'environnement activé (`(.venv)` en début de ligne), la commande est `python` sur tous les systèmes, et toutes les commandes ci-dessous sont identiques sous macOS, Linux et Windows.
+
+## Démo interactive
+
+```bash
+python -m src.demo                                   # carte 64x64, 20 % d'obstacles, clusters 8x8
+python -m src.demo --taille 100 --cluster 10 --seed 7
+python -m src.demo --capture demo.png                # enregistre une image et quitte, sans fenêtre
+```
+
+Options : `--taille`, `--densite` (0 à 1), `--cluster`, `--seed`, `--agents`.
+
+| Commande | Effet |
+|---|---|
+| `1` / `2` / `3` / `4` | Chemin A\* / HPA\* / champ de flux / les trois superposés |
+| Clic gauche | Ajouter ou retirer un obstacle (mise à jour incrémentale, temps affiché) |
+| Clic droit | Déplacer l'arrivée (le champ de flux est reconstruit) |
+| Maj + clic gauche | Déplacer le départ |
+| `C` | Clusters, nœuds de transition et arêtes du graphe abstrait de HPA\* |
+| `F` | Champ de flux : distance à l'arrivée en couleur et flèches |
+| `A` | Lâcher des agents qui suivent le champ de flux |
+| `Espace` / `N` / `Échap` | Pause des agents / nouvelle carte / quitter |
+
+Le panneau affiche pour chaque algorithme le coût, le temps de requête, les nœuds développés, le prétraitement et le verdict du vérificateur, ainsi que le coût de la dernière mise à jour incrémentale. Pour la démo, le départ, l'arrivée et leurs voisins immédiats sont libérés afin qu'ils ne soient pas emmurés. Les agents ne gèrent pas les collisions entre eux : plusieurs agents peuvent occuper la même case.
 
 ## Utilisation
 
@@ -109,12 +147,13 @@ python -m src.benchmark           # ~70 s, protocole complet -> data/results/
 
 ## Tests
 
+Environnement activé (voir Installation) :
+
 ```bash
-source .venv/bin/activate
 python -m pytest -v
 ```
 
-Cas couverts : génération reproductible, carte sans obstacle, détour, destination inaccessible, départ/arrivée invalide, départ = arrivée, obstacle ajouté dynamiquement, chemins invalides (obstacle, hors carte, diagonale, saut, coût faux) et optimalité de A* comparée à un BFS sur 50 cartes aléatoires ; pour HPA* : découpage en clusters, cartes non divisibles, entrées courtes/longues, frontières bloquées, départ/arrivée sur une frontière, détour hors du cluster, destination inaccessible, et comparaison à A* sur 60 cas (complétude, validité, ratio ≥ 1) ; pour les champs de flux : carte avec et sans obstacles, champ de distances, destination inaccessible ou invalide, départ invalide, départ = arrivée, plusieurs agents, absence de boucle, réutilisation du champ sans recalcul, et même coût qu'A* sur 113 comparaisons (30 cartes) ; pour les obstacles dynamiques (`test_dynamic_obstacles.py`) : obstacle sur un chemin, sur une frontière de clusters, à l'intérieur d'un cluster, suppression d'obstacle, blocage puis réouverture d'un passage, modification de la destination, 30 suites de 25 modifications sur cartes divisibles ou non (égalité stricte avec une reconstruction complète, validité, accessibilité identique à A*, coût exact pour le champ de flux, coût ≥ A* pour HPA*), absence de boucle ; pour les benchmarks (`test_benchmark.py`) : reproductibilité des instances et des métriques, destination commune, ratios sans division par zéro (coût nul, coût infini), seuil de rentabilité, requêtes inaccessibles, cohérence des métriques, validité des chemins, plan « un paramètre à la fois », agrégation des graines, génération des CSV et de tous les fichiers. Aucun test ne repose sur un seuil de temps.
+Cas couverts : génération reproductible, carte sans obstacle, détour, destination inaccessible, départ/arrivée invalide, départ = arrivée, obstacle ajouté dynamiquement, chemins invalides (obstacle, hors carte, diagonale, saut, coût faux) et optimalité de A* comparée à un BFS sur 50 cartes aléatoires ; pour HPA* : découpage en clusters, cartes non divisibles, entrées courtes/longues, frontières bloquées, départ/arrivée sur une frontière, détour hors du cluster, destination inaccessible, et comparaison à A* sur 60 cas (complétude, validité, ratio ≥ 1) ; pour les champs de flux : carte avec et sans obstacles, champ de distances, destination inaccessible ou invalide, départ invalide, départ = arrivée, plusieurs agents, absence de boucle, réutilisation du champ sans recalcul, et même coût qu'A* sur 113 comparaisons (30 cartes) ; pour les obstacles dynamiques (`test_dynamic_obstacles.py`) : obstacle sur un chemin, sur une frontière de clusters, à l'intérieur d'un cluster, suppression d'obstacle, blocage puis réouverture d'un passage, modification de la destination, 30 suites de 25 modifications sur cartes divisibles ou non (égalité stricte avec une reconstruction complète, validité, accessibilité identique à A*, coût exact pour le champ de flux, coût ≥ A* pour HPA*), absence de boucle ; pour les benchmarks (`test_benchmark.py`) : reproductibilité des instances et des métriques, destination commune, ratios sans division par zéro (coût nul, coût infini), seuil de rentabilité, requêtes inaccessibles, cohérence des métriques, validité des chemins, plan « un paramètre à la fois », agrégation des graines, génération des CSV et de tous les fichiers ; pour la démo (`test_demo.py`, sans fenêtre) : chemins vérifiés, ajout/retrait d'obstacles identique à une reconstruction complète, départ et arrivée protégés, déplacement de l'arrivée, agents qui arrivent tous, rendu de toutes les vues. Aucun test ne repose sur un seuil de temps.
 
 ## Résultats et évaluation
 
