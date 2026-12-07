@@ -29,6 +29,7 @@
 | `src/demo.py` | Démo interactive (pygame) : les trois chemins sur la même carte, structure HPA\*, champ de flux, obstacles à la souris, agents |
 | `src/salles.py` | Générateur de cartes structurées « salles et portes », reproductible par seed |
 | `notebooks/analyse.ipynb` | Notebook d'analyse : les méthodes en images, qualité de HPA\* selon la longueur, benchmarks commentés, obstacles dynamiques, expérience sur cartes en salles |
+| `slides/` | Slides de soutenance : `soutenance.pdf` (livrable) et `soutenance.pptx` (source modifiable, avec notes d'orateur) |
 | `data/results/` | Résultats réels : CSV, PNG, `tableaux.md` (généré), `SYNTHESE.md` (interprétation) |
 
 `HPAStar` et `FlowField` offrent `add_obstacle(pos)`, `remove_obstacle(pos)` (modifient la grille puis mettent à jour la structure) et `update(pos)` (la grille a déjà été modifiée : utile quand plusieurs structures partagent la même grille). `update` renvoie ce qui a été recalculé et le temps mis.
